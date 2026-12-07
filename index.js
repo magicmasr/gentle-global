@@ -1,48 +1,63 @@
 
-const express = require('express');
+const express = require("express");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json());
 
-const demoApps = [
-  { id: 1, name: 'Yalla Live' },
-  { id: 2, name: 'Bigo Live' },
-  { id: 3, name: 'TikTok' },
-  { id: 4, name: 'SoulChill' }
-];
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY;
 
-// فحص حالة السيرفر
-app.get('/api/health', (req, res) => {
-  res.json({
-    ok: true,
-    app: 'GENTLE GLOBAL',
-    mode: 'demo'
+if (!SUPABASE_URL || !SUPABASE_KEY) {
+  throw new Error("Supabase environment variables are missing");
+}
+
+const baseUrl = SUPABASE_URL.replace(/\/$/, "");
+
+function getCookie(req, name) {
+  const cookies = (req.headers.cookie || "").split(";");
+  const item = cookies.find(c => c.trim().startsWith(name + "="));
+  return item ? decodeURIComponent(item.trim().slice(name.length + 1)) : null;
+}
+
+async function getAdmin(req) {
+  const token = getCookie(req, "gg_session");
+  if (!token) return null;
+
+  const userResponse = await fetch(`${baseUrl}/auth/v1/user`, {
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${token}`
+    }
   });
-});
 
-// بيانات لوحة التحكم التجريبية
-app.get('/api/dashboard', (req, res) => {
-  res.json({
-    agencyName: 'GENTLE GLOBAL',
-    agencyId: '100001',
-    agencies: 0,
-    agents: 0,
-    pendingRequests: 0,
-    apps: demoApps.length,
-    mode: 'demo',
-    notice: 'بيانات تجريبية فقط'
-  });
-});
+  if (!userResponse.ok) return null;
 
-// قائمة التطبيقات
-app.get('/api/apps', (req, res) => {
-  res.json({ apps: demoApps });
-});
+  const user = await userResponse.json();
 
-// واجهة لوحة التحكم
-app.get('/', (req, res) => {
+  const profileResponse = await fetch(
+    `${baseUrl}/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}&select=role`,
+    {
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${token}`
+      }
+    }
+  );
+
+  if (!profileResponse.ok) return null;
+
+  const profiles = await profileResponse.json();
+
+  if (!profiles.length || profiles[0].role !== "super_admin") {
+    return null;
+  }
+
+  return user;
+}
+
+app.get("/", (req, res) => {
   res.send(`<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -50,131 +65,156 @@ app.get('/', (req, res) => {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GENTLE GLOBAL</title>
 <style>
-*{box-sizing:border-box}
-body{
-  margin:0;
-  background:#101827;
-  color:white;
-  font-family:Arial,sans-serif;
-}
-main{
-  max-width:900px;
-  margin:35px auto;
-  padding:18px;
-}
-.panel{
-  background:#1d293b;
-  border:1px solid #34445d;
-  border-radius:16px;
-  padding:22px;
-  margin:14px 0;
-}
-h1{color:#d9b66f}
-.muted{color:#b8c4d6}
-.grid{
-  display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
-  gap:12px;
-}
-.number{
-  font-size:28px;
-  color:#8bd5b4;
-  font-weight:bold;
-}
-.notice{
-  background:#3a2d16;
-  padding:12px;
-  border-radius:10px;
-  color:#ffe2a3;
-}
-button{
-  background:#d9b66f;
-  color:#172033;
-  border:0;
-  border-radius:9px;
-  padding:12px 18px;
-  font-weight:bold;
-}
-pre{
-  white-space:pre-wrap;
-  overflow-wrap:anywhere;
-}
+body{margin:0;background:#10131c;color:white;font-family:Arial;text-align:center}
+main{max-width:420px;margin:70px auto;padding:25px}
+h1{color:#e7bd62}
+input,button{box-sizing:border-box;width:100%;padding:14px;margin:9px 0;border-radius:9px;border:0}
+input{background:#252b39;color:white}
+button{background:#d6ad51;color:#171717;font-weight:bold;cursor:pointer}
+#panel{display:none;background:#202737;padding:20px;border-radius:12px}
+#message{color:#f2c76a}
 </style>
 </head>
 <body>
 <main>
-<section class="panel">
 <h1>GENTLE GLOBAL</h1>
-<p class="muted">لوحة الإدارة - النسخة التجريبية</p>
-<div class="notice">
-هذه نسخة اختبار فقط. لا توجد معاملات مالية حقيقية.
-</div>
+<p>لوحة الإدارة</p>
+<section id="login">
+<h3>تسجيل دخول الإدارة</h3>
+<input id="email" type="email" placeholder="البريد الإلكتروني">
+<input id="password" type="password" placeholder="كلمة المرور">
+<button onclick="login()">تسجيل الدخول</button>
 </section>
-
-<section class="grid">
-<div class="panel">
-<div class="muted">معرف الوكالة</div>
-<div class="number">100001</div>
-</div>
-
-<div class="panel">
-<div class="muted">عدد التطبيقات</div>
-<div class="number" id="apps">—</div>
-</div>
-
-<div class="panel">
-<div class="muted">حالة السيرفر</div>
-<div class="number" id="status">جارٍ الفحص</div>
-</div>
+<section id="panel">
+<h2>أهلاً بك في لوحة الإدارة</h2>
+<p>تم التحقق من صلاحية Super Admin</p>
+<button onclick="logout()">تسجيل الخروج</button>
 </section>
-
-<section class="panel">
-<button id="check">فحص اتصال السيرفر</button>
-<pre id="result">جاري الاتصال...</pre>
-</section>
+<p id="message"></p>
 </main>
-
 <script>
-async function checkServer(){
-  const status = document.getElementById('status');
-  const result = document.getElementById('result');
+const message = document.getElementById("message");
 
-  try {
-    const response = await fetch('/api/dashboard');
-
-    if (!response.ok) {
-      throw new Error('HTTP ' + response.status);
-    }
-
-    const data = await response.json();
-
-    status.textContent = 'متصل';
-    document.getElementById('apps').textContent = data.apps;
-    result.textContent = JSON.stringify(data, null, 2);
-
-  } catch(error) {
-    status.textContent = 'غير متصل';
-    result.textContent = 'تعذر الاتصال: ' + error.message;
+async function checkSession(){
+  const r = await fetch("/api/me");
+  if(r.ok){
+    document.getElementById("login").style.display="none";
+    document.getElementById("panel").style.display="block";
   }
 }
 
-document.getElementById('check')
-  .addEventListener('click', checkServer);
+async function login(){
+  message.textContent="جاري التحقق...";
+  const r = await fetch("/api/login",{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({
+      email:document.getElementById("email").value,
+      password:document.getElementById("password").value
+    })
+  });
+  const data = await r.json();
+  if(!r.ok){message.textContent=data.error || "تعذر تسجيل الدخول";return;}
+  message.textContent="تم تسجيل الدخول بنجاح";
+  checkSession();
+}
 
-checkServer();
+async function logout(){
+  await fetch("/api/logout",{method:"POST"});
+  document.getElementById("panel").style.display="none";
+  document.getElementById("login").style.display="block";
+  message.textContent="تم تسجيل الخروج";
+}
+
+checkSession();
 </script>
 </body>
 </html>`);
 });
 
-// المسارات غير الموجودة
-app.use((req, res) => {
-  res.status(404).json({
-    error: 'المسار غير موجود'
-  });
+app.post("/api/login", async (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+
+    if (!email || !password) {
+      return res.status(400).json({ error: "اكتب البريد الإلكتروني وكلمة المرور" });
+    }
+
+    const response = await fetch(`${baseUrl}/auth/v1/token?grant_type=password`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_KEY
+      },
+      body: JSON.stringify({ email, password })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.access_token) {
+      return res.status(401).json({ error: "بيانات تسجيل الدخول غير صحيحة" });
+    }
+
+    const userResponse = await fetch(`${baseUrl}/auth/v1/user`, {
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${data.access_token}`
+      }
+    });
+
+    if (!userResponse.ok) {
+      return res.status(401).json({ error: "تعذر التحقق من الحساب" });
+    }
+
+    const user = await userResponse.json();
+
+    const profileResponse = await fetch(
+      `${baseUrl}/rest/v1/profiles?id=eq.${encodeURIComponent(user.id)}&select=role`,
+      {
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${data.access_token}`
+        }
+      }
+    );
+
+    if (!profileResponse.ok) {
+      return res.status(403).json({ error: "تعذر التحقق من الصلاحيات" });
+    }
+
+    const profiles = await profileResponse.json();
+
+    if (!profiles.length || profiles[0].role !== "super_admin") {
+      return res.status(403).json({ error: "الحساب لا يملك صلاحية Super Admin" });
+    }
+
+    res.setHeader("Set-Cookie",
+      `gg_session=${encodeURIComponent(data.access_token)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600`
+    );
+
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: "حدث خطأ في الاتصال بالخادم" });
+  }
 });
 
-// تشغيل السيرفر
+app.get("/api/me", async (req, res) => {
+  try {
+    const user = await getAdmin(req);
+    if (!user) return res.status(401).json({ error: "غير مسجل الدخول" });
+    res.json({ authenticated: true, role: "super_admin" });
+  } catch {
+    res.status(500).json({ error: "حدث خطأ" });
+  }
+});
+
+app.post("/api/logout", (req, res) => {
+  res.setHeader("Set-Cookie",
+    "gg_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0"
+  );
+  res.json({ success: true });
+});
+
 app.listen(PORT, () => {
-  console.log('GENTLE GLOBAL running on port ' + PORT);
+  console.log("GENTLE GLOBAL server is running");
 });
